@@ -5,12 +5,15 @@
 """
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.triage_feature import router as feature_router
 from app.config import settings
 from app.routers import ROUTERS
+from app.routers.ai_business import debug_router
 from app.store import store
 
 app = FastAPI(title="舆情早报台", version="1.0.0")
@@ -40,3 +43,7 @@ def overview() -> dict[str, object]:
 app.include_router(feature_router)
 for module in ROUTERS:
     app.include_router(module.router)
+
+# 测试门控仅在显式开启的本地/测试环境注册，默认（含生产）不暴露。
+if os.environ.get("WORKBENCH_DEBUG") == "1":
+    app.include_router(debug_router)

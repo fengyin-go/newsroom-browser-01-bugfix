@@ -88,6 +88,62 @@ export async function aiBatchPredict(texts: string[]) {
   return await response.json()
 }
 
+export type AnalysisBatchPayload = {
+  texts: string[]
+  source?: string
+  batchNo?: string
+  modelVersion?: string
+}
+
+export async function aiSubmitAnalysisBatch(payload: AnalysisBatchPayload) {
+  const response = await request('/api/ai/analysis/batches', {
+    method: 'POST',
+    body: JSON.stringify({
+      texts: payload.texts,
+      source: payload.source ?? '',
+      batch_no: payload.batchNo ?? null,
+      model_version: payload.modelVersion ?? 'v1.0.0',
+    }),
+  })
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}))
+    throw new Error(detail.detail ?? `批量分析受理失败（${response.status}）`)
+  }
+  return await response.json()
+}
+
+export async function aiListAnalysisBatches() {
+  const response = await request('/api/ai/analysis/batches')
+  if (!response.ok) throw new Error('批量分析会话读取失败')
+  return await response.json()
+}
+
+export async function aiGetAnalysisBatch(batchNo: string) {
+  const response = await request(`/api/ai/analysis/batches/${encodeURIComponent(batchNo)}`)
+  if (!response.ok) throw new Error(`批次 ${batchNo} 读取失败`)
+  return await response.json()
+}
+
+export async function aiCurrentThreshold() {
+  const response = await request('/api/ai/threshold/current')
+  if (!response.ok) throw new Error('当前阈值读取失败')
+  return await response.json()
+}
+
+export async function aiPublishThreshold(name: string, confidence: number, modelVersion = 'v1.0.0') {
+  const response = await request('/api/ai/threshold/publish', {
+    method: 'POST',
+    body: JSON.stringify({
+      name,
+      confidence,
+      model_version: modelVersion,
+      trigger_action: '创建研判',
+    }),
+  })
+  if (!response.ok) throw new Error('阈值发布失败')
+  return await response.json()
+}
+
 export async function aiConfidenceDistribution() {
   const response = await request('/api/ai/confidence')
   return await response.json()

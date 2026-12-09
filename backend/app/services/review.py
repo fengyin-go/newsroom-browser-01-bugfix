@@ -19,11 +19,26 @@ from app.store import store
 class ReviewService(BaseModuleService):
     MODULE = "review"
     ENTITY = "人工研判"
-    LIST_FIELDS = ["消息编号", "研判结果", "研判人员", "研判说明", "登记编号", "负责人", "生效版本", "附注"]
-    REQUIRED_FIELDS = ["消息编号", "研判结果", "研判人员"]
+    LIST_FIELDS = [
+        "批次号", "消息号", "研判结果", "研判人员", "研判说明",
+        "采用阈值", "阈值版本", "登记编号", "负责人", "生效版本", "附注",
+    ]
+    REQUIRED_FIELDS = ["消息号", "研判结果", "研判人员"]
     STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
     ACTION_RULES = {"提交研判": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
     NEGATIVE_ACTIONS = ["撤回记录"]
+
+    def list_entries(self, **kwargs):
+        """列表查询：给历史研判记录补齐批次/消息号/阈值展示字段，不改写原数据。"""
+        rows, total = super().list_entries(**kwargs)
+        for row in rows:
+            row.setdefault("消息号", row.get("消息编号", ""))
+            row.setdefault("批次号", row.get("批次号", ""))
+            if row.get("阈值版本") in (None, ""):
+                row["阈值版本"] = "THRE-DEFAULT"
+            if row.get("采用阈值") in (None, ""):
+                row["采用阈值"] = "0.3"
+        return rows, total
 
     def get_pending_reviews(self) -> list[dict[str, Any]]:
         """获取所有待处理的人工研判记录。"""
@@ -75,8 +90,8 @@ class ReviewService(BaseModuleService):
                     row["pending"] = False
                     break
 
-        # 写入样本库（如果更正了标签）
-        original_label = entry.get("附注", "")
+        # 写入样本库（如果更正了预测标签）
+        original_label = self._linked_predict_label(entry)
         if original_label and final_label != original_label:
             self._record_correction(
                 review_id, original_label, final_label, reviewer
@@ -109,32 +124,53 @@ class ReviewService(BaseModuleService):
                 "abnormal": False,
             })
 
+    def _linked_predict_label(self, review_entry: dict[str, Any]) -> str:
+        """通过预测编号/消息号回查 AI 给出的原始预测标签。"""
+        predict_id = review_entry.get("预测编号")
+        if predict_id:
+            pred = store.find("predict", int(predict_id))
+            if pred:
+                return str(pred.get("预测标签", ""))
+        msg_id = str(review_entry.get("消息号") or review_entry.get("消息编号") or "")
+        for row in store.rows("predict"):
+            if str(row.get("消息号") or row.get("消息编号")) == msg_id:
+                return str(row.get("预测标签", ""))
+        return ""
+
+    def _find_message_text(self, msg_id: str) -> str:
+        """按消息号回查原消息：先按登记编号匹配批量消息，再按数字 id 兼容历史数据。"""
+        if not msg_id:
+            return ""
+        for row in store.rows("message"):
+            if str(row.get("登记编号", "")) == msg_id:
+                return str(row.get("消息原文", ""))
+        try:
+            numeric = int(str(msg_id).replace("REVI-", "").replace("PRED-", ""))
+        except (ValueError, TypeError):
+            return ""
+        entry = store.find("message", numeric)
+        return entry.get("消息原文", "") if entry else ""
+
     def _write_sample(self, review_entry: dict[str, Any],
                       final_label: str) -> None:
         """将研判结果写入标注样本库。"""
         from app.services.sample import SampleService
+        SampleService()
         with store.edit("sample"):
             rows = store.rows("sample")
             entry_id = max((int(row.get("id", 0)) for row in rows), default=0) + 1
-            msg_id = review_entry.get("消息编号", "")
-            msg_text = ""
-            try:
-                from app.services.message import MessageService
-                msg_entry = store.find("message", int(msg_id.replace("REVI-", "")) or 0)
-                if msg_entry:
-                    msg_text = msg_entry.get("消息原文", "")
-            except (ValueError, TypeError):
-                pass
+            msg_id = str(review_entry.get("消息号") or review_entry.get("消息编号") or "")
+            msg_text = self._find_message_text(msg_id)
             rows.append({
                 "id": entry_id,
                 "样本文本": msg_text or review_entry.get("研判说明", ""),
                 "标注标签": final_label,
                 "标注人员": review_entry.get("研判人员", "系统"),
                 "样本来源": f"review-{review_entry['id']}",
-                "登记编号": f"SAMP-{entry_id}",
+                "登记编号": f"SAMP-{entry_id:04d}",
                 "负责人": review_entry.get("研判人员", "系统"),
                 "生效版本": "v1",
-                "附注": "研判确认样本",
+                "附注": f"研判确认样本，来源消息={msg_id}",
                 "status": "已确认",
                 "pending": False,
                 "abnormal": False,

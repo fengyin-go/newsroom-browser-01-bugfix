@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.services.base import BaseModuleService
 from app.services.message import MessageService
+from app.services.analysis_batch import AnalysisBatchService
 from app.services.label import LabelService
 from app.services.sample import SampleService
 from app.services.corpus import CorpusService
@@ -25,6 +26,7 @@ from app.services.whitelist import WhitelistService
 
 SERVICES: dict[str, BaseModuleService] = {
     "message": MessageService(),
+    "analysis_batch": AnalysisBatchService(),
     "label": LabelService(),
     "sample": SampleService(),
     "corpus": CorpusService(),
